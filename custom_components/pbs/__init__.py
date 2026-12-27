@@ -1,5 +1,3 @@
-"""The Proxmox Backup Server integration."""
-
 from __future__ import annotations
 
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL, Platform
@@ -39,13 +37,11 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions once, independently of any config entry."""
     async_setup_services(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PbsConfigEntry) -> bool:
-    """Set up Proxmox Backup Server from a config entry."""
     session = async_get_clientsession(
         hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
     )
@@ -74,8 +70,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: PbsConfigEntry) -> bool:
     )
     entry.async_on_unload(tasks.async_shutdown)
 
-    # The slow coordinator runs first: its version information becomes the
-    # sw_version of the device, which is read while the platforms are set up.
+    # The slow coordinator must run first. Its version data becomes the sw_version of
+    # the device.
     await slow.async_config_entry_first_refresh()
     await fast.async_config_entry_first_refresh()
     await medium.async_config_entry_first_refresh()
@@ -86,29 +82,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: PbsConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: PbsConfigEntry) -> bool:
-    """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: PbsConfigEntry) -> None:
-    """Reload the entry after the options changed.
-
-    Thresholds and the datastore selection decide which entities exist, so a
-    full reload is the only way to apply them consistently.
-    """
+    """Reload the entry. The options control which entities exist."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: PbsConfigEntry, device: dr.DeviceEntry
 ) -> bool:
-    """Allow deleting devices for datastores or backup groups that are gone.
-
-    A guest that is decommissioned leaves its group behind in Home Assistant
-    until the user removes it. Deletion is only permitted once the device no
-    longer appears in the current data, so a device is never removed while PBS
-    still knows about it.
-    """
+    """Permit the deletion only when PBS no longer reports the device."""
     runtime = entry.runtime_data
     medium = runtime.medium.data
     alive = {runtime.root_id}

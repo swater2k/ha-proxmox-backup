@@ -1,6 +1,5 @@
-# Targets are passed as a device_id field rather than a target block:
-# Home Assistant removed device filters from target selectors, and without a
-# filter the picker would offer every device in the house.
+# The device is a field, not a target. Home Assistant removed the device filters for
+# targets. Without a filter, the user sees all devices.
 
 run_garbage_collection:
   fields:

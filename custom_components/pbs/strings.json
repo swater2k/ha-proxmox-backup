@@ -43,16 +43,16 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot reach the host. Check address, port and whether TLS verification should be off.",
-      "invalid_auth": "The token was rejected. Check the token ID and the secret.",
+      "cannot_connect": "The host is not available. Check the address, the port and the TLS verification.",
+      "invalid_auth": "The server rejected the token. Check the token ID and the secret.",
       "insufficient_permissions": "The token is valid but has no read access. Grant it DatastoreAdmin (or DatastoreAudit) on the datastore.",
-      "no_datastores": "Authentication worked but no datastore is visible. PBS intersects user and token privileges, so the ACL must be set on both: once for ha@pbs and once for ha@pbs!homeassistant.",
+      "no_datastores": "The authentication was successful, but the token cannot read a datastore. PBS needs the ACL for the user (ha@pbs) and for the token (ha@pbs!homeassistant).",
       "unknown": "Unexpected error. See the Home Assistant log for details."
     },
     "abort": {
       "already_configured": "This Proxmox Backup Server is already set up.",
-      "reauth_successful": "The token was renewed.",
-      "reconfigure_successful": "The connection was updated.",
+      "reauth_successful": "The new token is active.",
+      "reconfigure_successful": "The new connection data is active.",
       "wrong_server": "These credentials belong to a different Proxmox Backup Server."
     }
   },
@@ -76,7 +76,7 @@
       }
     },
     "error": {
-      "destructive_needs_write": "Destructive actions also require write actions to be allowed.",
+      "destructive_needs_write": "Destructive actions also need write actions.",
       "thresholds_out_of_order": "The critical threshold must be higher than the warning threshold."
     }
   },
@@ -355,17 +355,17 @@
         },
         "ignore_verified": {
           "name": "Skip verified",
-          "description": "Leave out snapshots that already passed."
+          "description": "Ignore snapshots with a successful verification."
         },
         "outdated_after": {
           "name": "Re-check after",
-          "description": "Days after which a passed snapshot is checked again."
+          "description": "Number of days until PBS verifies a snapshot again."
         }
       }
     },
     "prune": {
       "name": "Prune",
-      "description": "Applies a retention rule to a backup group. Dry run by default; it then only reports what a real run would delete.",
+      "description": "Applies a retention rule to a backup group. The default is a dry run. A dry run only shows the snapshots that a real run deletes.",
       "fields": {
         "device_id": {
           "name": "Device",
@@ -411,7 +411,7 @@
         },
         "confirm": {
           "name": "Confirm",
-          "description": "Must be on; guards against an accidental call."
+          "description": "Must be on. This prevents an accidental deletion."
         }
       }
     },
@@ -429,7 +429,7 @@
         },
         "confirm": {
           "name": "Confirm",
-          "description": "Must be on; guards against an accidental call."
+          "description": "Must be on. This prevents an accidental deletion."
         }
       }
     },

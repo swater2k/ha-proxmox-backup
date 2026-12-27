@@ -7,9 +7,9 @@ select = [
     "PL", "RET", "RUF", "SIM", "SLF", "T20", "TRY", "UP", "W",
 ]
 ignore = [
-    "D203", "D213",
-    "PLR0913",  # entity descriptions legitimately take many arguments
-    "TRY003",   # messages are short and local
+    "D1", "D203", "D213",
+    "PLR0913",
+    "TRY003",
 ]
 
 [lint.per-file-ignores]

@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""Dump raw PBS API responses into tests/fixtures/.
+"""Write the raw answers of the PBS API to tests/fixtures/.
 
-Standalone by design: only the Python standard library, so it can be run
-directly on any machine that reaches the PBS host (including the PBS host
-itself). The captured JSON is what the unit tests replay later, so it must be
-the *raw* API payload, not a prettified or reduced version.
+This script uses only the standard library. Thus, you can run it on all computers that
+can connect to the PBS host.
 
 Usage:
-    python3 scripts/dump_fixtures.py \
-        --host 192.168.178.138 --token-id 'ha@pbs!homeassistant' \
-        --token-secret 'xxxxxxxx-xxxx-...' --insecure
+    python3 scripts/dump_fixtures.py --host pbs.example.com --insecure
+        --token-id 'ha@pbs!homeassistant' --token-secret 'xxxxxxxx-xxxx-...'
 
-Endpoints that fail (most often 403 because of a missing ACL) are not fatal:
-they are recorded in _errors.json so the integration can be taught to degrade
-gracefully for exactly those cases.
+If an endpoint fails, the script writes the error to _errors.json and continues. The
+usual cause is a missing ACL (403).
 """
 
 from __future__ import annotations
@@ -29,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-# Values that identify the machine or leak secrets. Replaced before writing.
+# These values identify the computer or are secret.
 REDACT_KEYS = {
     "fingerprint",
     "serial",
@@ -50,7 +46,6 @@ MAC_RE = re.compile(r"\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b")
 
 
 def redact(value: Any, enabled: bool) -> Any:
-    """Recursively blank out machine identifying values."""
     if not enabled:
         return value
     if isinstance(value, dict):
@@ -66,8 +61,6 @@ def redact(value: Any, enabled: bool) -> Any:
 
 
 class Dumper:
-    """Small synchronous PBS API caller."""
-
     def __init__(self, args: argparse.Namespace) -> None:
         self.base = f"https://{args.host}:{args.port}/api2/json"
         self.headers = {
@@ -93,7 +86,6 @@ class Dumper:
             return json.loads(response.read().decode())
 
     def dump(self, name: str, path: str, params: dict[str, Any] | None = None) -> Any:
-        """Fetch one endpoint and write it to <name>.json."""
         try:
             payload = self.get(path, params)
         except urllib.error.HTTPError as err:
@@ -160,7 +152,9 @@ class Dumper:
         )
         if self.errors:
             print(f"\n{len(self.errors)} endpoint(s) failed, see _errors.json")
-            print("403 usually means the ACL is missing on the user *and* the token.")
+            print(
+                "If you see 403, the user or the token usually does not have the ACL."
+            )
         return 0
 
 

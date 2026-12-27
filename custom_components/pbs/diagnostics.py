@@ -1,5 +1,3 @@
-"""Diagnostics for the Proxmox Backup Server integration."""
-
 from __future__ import annotations
 
 from dataclasses import asdict, is_dataclass
@@ -24,7 +22,6 @@ TO_REDACT = {
 
 
 def _dump(value: Any) -> Any:
-    """Turn coordinator payloads into plain JSON friendly structures."""
     if is_dataclass(value) and not isinstance(value, type):
         return {key: _dump(item) for key, item in asdict(value).items()}
     if isinstance(value, dict):
@@ -37,7 +34,6 @@ def _dump(value: Any) -> Any:
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: PbsConfigEntry
 ) -> dict[str, Any]:
-    """Return diagnostics for a config entry."""
     runtime = entry.runtime_data
     return {
         "entry": {

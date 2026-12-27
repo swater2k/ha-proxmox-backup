@@ -1,9 +1,7 @@
-"""Button platform: the parameterless actions.
+"""Buttons for actions without parameters.
 
-Only created when write actions are enabled in the options. Deliberately no
-button for prune or forget — a single mis-tap in a dashboard would delete
-backups without a confirmation dialog, so those live in actions with required
-parameters instead.
+They exist only if the options permit write actions. There is no button for prune or
+forget, because one accidental tap can delete backups.
 """
 
 from __future__ import annotations
@@ -26,7 +24,6 @@ async def async_setup_entry(
     entry: PbsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the action buttons, if the options allow write actions."""
     runtime = entry.runtime_data
     if not runtime.allow_write:
         return
@@ -71,16 +68,12 @@ async def async_setup_entry(
 
 
 class PbsGarbageCollectionButton(PbsDatastoreEntity, ButtonEntity):
-    """Start a garbage collection run on one datastore."""
-
     _attr_translation_key = "start_gc"
 
     def __init__(self, entry: PbsConfigEntry, coordinator, store: str) -> None:
-        """Set up the garbage collection button."""
         super().__init__(entry, coordinator, store, "start_gc")
 
     async def async_press(self) -> None:
-        """Start the run and follow it through the task tracker."""
         runtime = self.entry.runtime_data
         try:
             upid = await runtime.client.start_garbage_collection(self.store)
@@ -93,16 +86,12 @@ class PbsGarbageCollectionButton(PbsDatastoreEntity, ButtonEntity):
 
 
 class PbsVerifyDatastoreButton(PbsDatastoreEntity, ButtonEntity):
-    """Verify every snapshot of one datastore."""
-
     _attr_translation_key = "verify_datastore"
 
     def __init__(self, entry: PbsConfigEntry, coordinator, store: str) -> None:
-        """Set up the datastore verify button."""
         super().__init__(entry, coordinator, store, "verify_datastore")
 
     async def async_press(self) -> None:
-        """Start the verification and follow it through the task tracker."""
         runtime = self.entry.runtime_data
         try:
             upid = await runtime.client.start_verify(self.store)
@@ -115,21 +104,17 @@ class PbsVerifyDatastoreButton(PbsDatastoreEntity, ButtonEntity):
 
 
 class PbsVerifyGroupButton(PbsGroupEntity, ButtonEntity):
-    """Verify the snapshots of one backup group."""
-
     _attr_translation_key = "verify_group"
 
     def __init__(
         self, entry: PbsConfigEntry, coordinator, store: str, stats: GroupStats
     ) -> None:
-        """Set up the group verify button."""
         super().__init__(entry, coordinator, store, stats, "verify_group")
         self._backup_type = stats.backup_type
         self._backup_id = stats.backup_id
         self._namespace = stats.namespace
 
     async def async_press(self) -> None:
-        """Start the verification for this group only."""
         runtime = self.entry.runtime_data
         stats = self.stats
         target = stats.display_name if stats else self.group_key
@@ -149,16 +134,12 @@ class PbsVerifyGroupButton(PbsGroupEntity, ButtonEntity):
 
 
 class PbsRunJobButton(PbsJobEntity, ButtonEntity):
-    """Run one configured prune, verify or sync job now."""
-
     _attr_translation_key = "run_job"
 
     def __init__(self, entry: PbsConfigEntry, coordinator, job) -> None:
-        """Set up the job run button."""
         super().__init__(entry, coordinator, job, "run")
 
     async def async_press(self) -> None:
-        """Start the job outside its schedule."""
         runtime = self.entry.runtime_data
         target = f"{self._kind} job {self._job_id}"
         try:

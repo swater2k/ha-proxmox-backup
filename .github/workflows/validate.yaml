@@ -31,8 +31,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      # Pinned on purpose: a new ruff release introducing a rule should not
-      # turn this workflow red on an unrelated push.
+      # A fixed version prevents failures from new rules in ruff.
       - run: pip install ruff==0.16.7
       - run: ruff check --output-format=github .
       - run: ruff format --check .

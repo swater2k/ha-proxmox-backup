@@ -1,17 +1,16 @@
 # Proxmox Backup Server for Home Assistant
 
-A custom integration that brings a Proxmox Backup Server (PBS) into Home Assistant
-over its REST API: host health, datastore usage, garbage collection, verification
-coverage, and every backup group as its own device.
+A custom integration for Proxmox Backup Server (PBS). It uses the REST API of PBS. It
+shows the host, datastore usage, garbage collection and verification. Each backup group
+has its own device.
 
 ## What this integration cannot do
 
-**PBS cannot start a backup.** Backups are always pushed by the client, that is by
-Proxmox VE (`vzdump`) or by `proxmox-backup-client`. There is no "back up CT 107
-now" endpoint in the PBS API. A button for that belongs on the PVE side, not here.
+**PBS cannot start a backup.** Only the client can start a backup: Proxmox VE
+(`vzdump`) or `proxmox-backup-client`. The PBS API has no endpoint for this.
 
-Only PBS-side operations are controllable: garbage collection, verify, prune,
-forget, protect, maintenance mode, and running configured jobs.
+The integration controls only operations of PBS: garbage collection, verify, prune,
+forget, protect, maintenance mode and configured jobs.
 
 ## Installation
 
@@ -20,18 +19,18 @@ forget, protect, maintenance mode, and running configured jobs.
 2. Download "Proxmox Backup Server" and restart Home Assistant.
 3. Go to *Settings → Devices & services → Add integration → Proxmox Backup Server*.
 
-To remove it, delete the integration under *Devices & services*. No files are left
-behind and nothing on the PBS is changed. Revoke the API token afterwards.
+To remove the integration, delete it in *Devices & services*. The PBS stays the same.
+Then delete the API token on the PBS.
 
 ## Creating an API token
 
-PBS intersects user and token privileges. The ACL therefore has to be granted
-**twice**, once to the user and once to the token:
+A token has only the privileges that its user also has. Thus, you must set each ACL
+**two times**, for the user and for the token:
 
 ```bash
 proxmox-backup-manager user create ha@pbs
 proxmox-backup-manager user generate-token ha@pbs homeassistant
-# The "value" field is the secret and is shown exactly once.
+# The "value" field is the secret. PBS shows it only one time.
 
 proxmox-backup-manager acl update /datastore/<datastore> DatastoreAdmin --auth-id 'ha@pbs!homeassistant'
 proxmox-backup-manager acl update /datastore/<datastore> DatastoreAdmin --auth-id 'ha@pbs'
@@ -40,24 +39,23 @@ proxmox-backup-manager acl update /system Audit --auth-id 'ha@pbs'
 ```
 
 `Audit` on `/system` provides node status, services, certificates, tasks, updates
-and the disk list including SMART. Without it everything else still works: the
-affected entities simply stay unavailable, and the log names the denied endpoint
-once.
+and the disk list with SMART. Without it, only these entities are unavailable. The log
+shows the endpoint one time.
 
-If you never want to trigger actions, grant `DatastoreAudit` instead of
-`DatastoreAdmin` — all sensors still work, the actions just have no effect.
+If you do not want to use actions, set `DatastoreAudit` and not `DatastoreAdmin`. All
+sensors then operate, but the actions fail.
 
 ## Configuration
 
 | Field | Meaning |
 |---|---|
 | Host / Port | Address of the PBS, default port 8007 |
-| Token ID | The full id, e.g. `ha@pbs!homeassistant` |
+| Token ID | The full ID, for example `ha@pbs!homeassistant` |
 | Token secret | The `value` from `generate-token` |
-| Verify TLS certificate | Turn off for the self-signed certificate PBS ships with |
+| Verify TLS certificate | Turn off for the default self-signed certificate of PBS |
 
-You then pick which of the visible datastores to monitor; only those get entities.
-The options can be changed later: datastore selection, the staleness threshold,
+Then select the datastores that you want to monitor. Only these datastores get entities.
+You can change the options later: datastore selection, the staleness threshold,
 the usage warning and critical thresholds, the garbage collection warning, and the
 two switches for write and destructive actions (both off by default).
 
@@ -71,8 +69,8 @@ Three separate polling intervals, because the data changes at very different rat
 | 5 min | Backup groups, snapshots, garbage collection, jobs, failed tasks |
 | 6 h | Version, services, certificates, updates, disks and SMART |
 
-Above roughly 1500 snapshots the per-snapshot fetch is throttled to about hourly;
-counts and groups then come from the cheaper count that PBS keeps itself.
+With more than approximately 1500 snapshots, the integration reads the snapshots only
+one time each hour. Numbers and groups then come from the totals of PBS.
 
 ## Entities
 
@@ -81,14 +79,14 @@ filesystem, boot time, running tasks, failed tasks (24 h / 7 d), last failed tas
 version, available updates, certificate expiry, subscription, connectivity,
 service problem, disk problem.
 
-**One device per backup group** (per LXC, VM or host): last backup, backup age in
+**One device for each backup group** (LXC, VM or host): last backup, backup age in
 days, snapshot count, size, verification state, owner, and a problem sensor for a
-stale backup. Devices are named after the guest name that PVE writes into the
-snapshot comment through its `notes-template`, so `vaultwarden (CT 107)`. Without
-that comment the name falls back to `Host pbs`. New groups appear on the next
-poll, no restart needed.
+stale backup. PVE writes the guest name into the snapshot comment
+(`notes-template`). The device uses this name, for example `vaultwarden (CT 107)`.
+Without the comment, the name is, for example, `Host pbs`. New groups appear at the
+next poll without a restart.
 
-**One device per datastore:** used / free / total, usage percentage, estimated
+**One device for each datastore:** used / free / total, usage percentage, estimated
 full date, active reads and writes, backup groups, snapshots, verified / failed /
 unverified snapshots, oldest and newest snapshot, deduplication factor, garbage
 collection time / state / duration / freed / pending / schedule, GC running,
@@ -105,45 +103,47 @@ Each configured prune, verify and sync job adds two sensors to its datastore
 device: the result of the last run and when it finished, with the schedule and the
 next run as attributes.
 
-Rarely needed values (load 5/15, total memory, IO wait, failed tasks 7 d, GC
-pending) are disabled by default and can be enabled per entity.
+By default, these entities are off: load 5/15, total memory, IO wait, failed tasks 7 d,
+GC pending. You can enable them in the entity settings.
 
-Entity ids follow the language of your Home Assistant installation, so a German
-install yields `sensor.…_gesamtstatus` where an English one yields
-`sensor.…_overall_status`.
+Entity IDs use the language of Home Assistant. An example is
+`sensor.…_overall_status` in English and `sensor.…_gesamtstatus` in German.
 
 ## Actions
 
-By default the integration creates **no** controls at all. Two separate switches
-in the options unlock them:
+By default, the integration has **no** controls. Two switches in the options add them:
 
-| Switch | Unlocks |
+| Switch | Permits |
 |---|---|
 | Allow write actions | Garbage collection, verify, job runs, maintenance mode |
 | Allow destructive actions | Prune and forget (requires write actions) |
 
-With write actions enabled you get buttons per datastore (start garbage
-collection, verify datastore), per backup group (verify), per job (run now), and a
-select for the maintenance mode offering `none`, `read-only` and `offline`.
+Write actions add these controls:
 
-Destructive operations deliberately get **no button**. A mis-tap in a dashboard
-would be one heartbeat away from irreversible loss, and Home Assistant does not
-ask for confirmation on a button press. They are available only as actions with
-mandatory parameters:
+- Datastore: buttons to start garbage collection and to verify the datastore
+- Datastore: a select for the maintenance mode (`none`, `read-only`, `offline`)
+- Backup group: a button to verify the group
+- Job: a button to run the job
+
+Destructive operations have **no button**. One accidental tap on a dashboard can delete
+backups, because Home Assistant does not ask for a confirmation. They are available only
+as actions with necessary parameters:
 
 | Action | Device | Note |
 |---|---|---|
-| `pbs.run_garbage_collection` | Datastore | — |
-| `pbs.verify` | Datastore or group | can skip already verified snapshots |
+| `pbs.run_garbage_collection` | Datastore | |
+| `pbs.verify` | Datastore or group | can ignore verified snapshots |
 | `pbs.prune` | Group | `dry_run` defaults to **on**, returns the result |
 | `pbs.forget_group` | Group | requires `confirm: true` |
 | `pbs.forget_snapshot` | Group | requires `confirm: true` and a timestamp |
 | `pbs.set_protected` | Group | protects against pruning |
 
-Extra safeguards: before any deletion the datastore is checked for running write
-operations — if a backup is in progress, the action aborts. Groups holding
-protected snapshots are refused. And a prune without any `keep_*` value is
-rejected, because it would remove everything.
+Other protection:
+
+- If a backup is in progress on the datastore, the action does not delete data.
+- The action does not delete a group that has protected snapshots.
+- Prune needs a minimum of one `keep_*` value. Without a value, prune deletes all
+  snapshots.
 
 ### Dry run first
 
@@ -157,20 +157,19 @@ data:
 response_variable: result
 ```
 
-`result` lists, per group, the snapshots a real run would remove, along with the
-counts. Once that looks right, repeat it with `dry_run: false`.
+For each group, `result` shows the snapshots that a real run deletes. If the result is
+correct, do the action again with `dry_run: false`.
 
 ### Events
 
-Long running operations are not awaited. The integration remembers the UPID,
-polls it every 15 seconds and reports the outcome as a `pbs_task_finished` event
-carrying `action`, `target`, `state` and `status`. While something is running the
-action-running binary sensor is on and the last-action sensor reads `running`,
-`ok` or `error`.
+The integration does not wait for long operations. It polls the task every 15 seconds.
+When the task is completed, it sends the event `pbs_task_finished` with `action`,
+`target`, `state` and `status`. The action-running binary sensor is on during the task.
+The last-action sensor shows `running`, `ok` or `error`.
 
-Every irreversible operation additionally fires `pbs_destructive_action` with the
-datastore, the target, the affected snapshots and the id of the user who
-triggered it — meant as an anchor for an audit automation.
+Each destructive operation also sends the event `pbs_destructive_action`. It contains
+the datastore, the target, the snapshots and the ID of the user. You can use it for an
+audit automation.
 
 ## Troubleshooting
 
@@ -179,28 +178,25 @@ triggered it — meant as an anchor for an audit automation.
 | "No datastore visible" during setup | The ACL is missing on the user behind the token. Run both lines from the section above. |
 | Disk problem sensor unavailable | `Audit` on `/system` is missing. `/system/status` alone does not cover `/system/disks`. |
 | Host unreachable | TLS verification is on while PBS uses its self-signed certificate. |
-| Token rejected | The reauth dialog appears automatically; enter a new secret there. |
+| Token rejected | Home Assistant asks for a new secret automatically. |
 
-For bug reports, the integration's diagnostics download helps: it contains the raw
-API responses with secrets and identifiers redacted.
+Add the diagnostics file to a bug report. It contains the answers of the API, but no
+secrets and no identifiers.
 
 ## Icon
 
 The icon lives at `custom_components/pbs/brand/icon.svg` with rendered `icon.png`
-(256 px) and `icon@2x.png` (512 px). It shows stacked restore points with a check
-mark for passed verification. Deliberately not the Proxmox logo, which is a
-protected trademark.
+(256 px) and `icon@2x.png` (512 px). It shows restore points with a check
+mark. It is not the Proxmox logo, because this logo is a trademark.
 
-Listing in the official HACS catalogue would additionally require the same artwork
-in `home-assistant/brands` under `custom_integrations/pbs/`. For installation via
-a custom repository the local folder is enough.
+The official HACS list also needs the icon in `home-assistant/brands`, in
+`custom_integrations/pbs/`. For a custom repository, the local folder is sufficient.
 
 ## A note on sizes
 
-The size of a backup group is the **logical** sum of all its snapshots, not the
-space occupied on disk. Nine nearly identical snapshots share their chunks, so the
-sum over all groups is a multiple of what the datastore actually uses. The
-deduplication factor on the datastore device shows the ratio.
+The size of a backup group is the **logical** sum of all its snapshots, not the space on
+the disk. Equal snapshots share their chunks. Thus, the sum of all groups is much larger
+than the used space. The deduplication factor of the datastore shows the ratio.
 
 ## Status
 

@@ -1,9 +1,7 @@
-"""Actions for Proxmox Backup Server.
+"""Actions with parameters.
 
-Everything that takes parameters lives here rather than as an entity. Prune and
-forget in particular must not be one tap away in a dashboard, so they require
-an explicit target, an explicit confirmation, and the destructive option to be
-switched on.
+Prune and forget need a target, a confirmation and the option for destructive actions.
+This prevents an accidental deletion.
 """
 
 from __future__ import annotations
@@ -47,9 +45,8 @@ ATTR_PROTECTED = "protected"
 ATTR_IGNORE_VERIFIED = "ignore_verified"
 ATTR_OUTDATED_AFTER = "outdated_after"
 
-# The device arrives as a plain field, not through a target block: Home
-# Assistant removed device filters from target selectors, and an unfiltered
-# target picker would offer every device in the house.
+# The device is a field, not a target. Home Assistant removed the device filters for
+# targets. Without a filter, the user sees all devices.
 TARGET_SCHEMA = vol.Schema(
     {vol.Required(ATTR_DEVICE_ID): vol.All(cv.ensure_list, [cv.string])},
     extra=vol.ALLOW_EXTRA,
@@ -91,7 +88,7 @@ PROTECT_SCHEMA = TARGET_SCHEMA.extend(
 
 @dataclass(slots=True)
 class Target:
-    """One resolved action target: a datastore, optionally a group inside it."""
+    """A datastore, or a group in this datastore."""
 
     entry: PbsConfigEntry
     store: str
@@ -99,12 +96,10 @@ class Target:
 
     @property
     def label(self) -> str:
-        """Return a human readable name for messages and events."""
         return self.stats.display_name if self.stats else f"datastore {self.store}"
 
 
 def _resolve(hass: HomeAssistant, call: ServiceCall, *, group: bool) -> list[Target]:
-    """Turn the device targets of a call into datastores and backup groups."""
     registry = dr.async_get(hass)
     targets: list[Target] = []
 
@@ -126,11 +121,13 @@ def _resolve(hass: HomeAssistant, call: ServiceCall, *, group: bool) -> list[Tar
             if entry is None or entry.domain != DOMAIN:
                 continue
             if entry.state is not ConfigEntryState.LOADED:
-                raise ServiceValidationError(f"{entry.title} is not loaded right now")
+                raise ServiceValidationError(
+                    f"{entry.title} is not active at this time"
+                )
             targets.extend(_match(entry, identifiers))
 
     if not targets:
-        raise ServiceValidationError("No Proxmox Backup Server device was targeted")
+        raise ServiceValidationError("The action has no Proxmox Backup Server device")
 
     if group and any(target.stats is None for target in targets):
         raise ServiceValidationError(
@@ -140,7 +137,6 @@ def _resolve(hass: HomeAssistant, call: ServiceCall, *, group: bool) -> list[Tar
 
 
 def _match(entry: PbsConfigEntry, identifiers: set[str]) -> list[Target]:
-    """Find which datastore or group the given device identifiers refer to."""
     runtime = entry.runtime_data
     medium = runtime.medium.data
     found: list[Target] = []
@@ -157,39 +153,36 @@ def _match(entry: PbsConfigEntry, identifiers: set[str]) -> list[Target]:
 
 
 def _require_write(target: Target) -> None:
-    """Refuse when write actions are switched off in the options."""
     if not target.entry.runtime_data.allow_write:
         raise ServiceValidationError(
-            "Write actions are disabled. Enable them in the integration options."
+            "Write actions are off. Turn them on in the options of the integration."
         )
 
 
 def _require_destructive(target: Target) -> None:
-    """Refuse when destructive actions are switched off in the options."""
     _require_write(target)
     if not target.entry.runtime_data.allow_destructive:
         raise ServiceValidationError(
-            "Destructive actions are disabled. Enable them in the integration options."
+            "Destructive actions are off. Turn them on in the options of the "
+            "integration."
         )
 
 
 def _require_idle(target: Target) -> None:
-    """Refuse to delete while the datastore is being written to.
+    """Stop if a client reads or writes the datastore.
 
-    Pruning during a running backup can remove a snapshot the client is still
-    referencing, so a busy datastore is a hard stop rather than a warning.
+    Prune can remove a snapshot that a backup in progress uses.
     """
     fast = target.entry.runtime_data.fast.data
     operations = fast.active.get(target.store) if fast else None
     if operations is not None and operations.write:
         raise ServiceValidationError(
-            f"{target.store} has {operations.write} write operations running. "
-            "Try again once the backups have finished."
+            f"{target.store} has {operations.write} write operations in progress. "
+            "Try again when the backups are completed."
         )
 
 
 def _as_unix(value: Any) -> int:
-    """Return a datetime or number as a UNIX timestamp."""
     if isinstance(value, int):
         return value
     stamp = dt_util.as_utc(value)
@@ -199,7 +192,7 @@ def _as_unix(value: Any) -> int:
 def _fire_destructive(
     hass: HomeAssistant, call: ServiceCall, target: Target, detail: dict[str, Any]
 ) -> None:
-    """Announce an irreversible change so an automation can record it."""
+    """Send an event, so that an automation can record the deletion."""
     hass.bus.async_fire(
         EVENT_DESTRUCTIVE_ACTION,
         {
@@ -214,7 +207,6 @@ def _fire_destructive(
 
 
 async def _async_run_gc(call: ServiceCall) -> None:
-    """Start garbage collection on every targeted datastore."""
     for target in _resolve(call.hass, call, group=False):
         _require_write(target)
         runtime = target.entry.runtime_data
@@ -222,7 +214,7 @@ async def _async_run_gc(call: ServiceCall) -> None:
             upid = await runtime.client.start_garbage_collection(target.store)
         except PbsError as err:
             raise HomeAssistantError(
-                f"Garbage collection on {target.store} failed to start: {err}"
+                f"Garbage collection on {target.store} did not start: {err}"
             ) from err
         runtime.tasks.async_track(
             upid, "garbage_collection", target.store, target.store
@@ -230,7 +222,6 @@ async def _async_run_gc(call: ServiceCall) -> None:
 
 
 async def _async_verify(call: ServiceCall) -> None:
-    """Verify a datastore or a single backup group."""
     for target in _resolve(call.hass, call, group=False):
         _require_write(target)
         runtime = target.entry.runtime_data
@@ -246,16 +237,15 @@ async def _async_verify(call: ServiceCall) -> None:
             )
         except PbsError as err:
             raise HomeAssistantError(
-                f"Verification of {target.label} failed to start: {err}"
+                f"Verification of {target.label} did not start: {err}"
             ) from err
         runtime.tasks.async_track(upid, "verify", target.label, target.store)
 
 
 async def _async_prune(call: ServiceCall) -> ServiceResponse:
-    """Prune backup groups, dry run by default.
+    """Prune backup groups. A dry run is the default.
 
-    Returns what was or would be removed, so an automation can decide whether
-    to run it for real.
+    The result shows which snapshots PBS removed, or will remove after a dry run.
     """
     keep = {
         window: call.data[f"keep_{window}"]
@@ -264,7 +254,8 @@ async def _async_prune(call: ServiceCall) -> ServiceResponse:
     }
     if not keep:
         raise ServiceValidationError(
-            "Set at least one keep-* value, otherwise prune would remove everything"
+            "Set a minimum of one keep-* value. Without a value, prune deletes "
+            "all snapshots"
         )
 
     dry_run = call.data[ATTR_DRY_RUN]
@@ -317,10 +308,10 @@ async def _async_prune(call: ServiceCall) -> ServiceResponse:
 
 
 async def _async_forget_group(call: ServiceCall) -> None:
-    """Delete whole backup groups including every snapshot."""
     if not call.data[ATTR_CONFIRM]:
         raise ServiceValidationError(
-            "Set confirm: true — this deletes all backups of the group irreversibly"
+            "Set confirm: true. This action deletes all backups of the group. "
+            "You cannot undo it"
         )
 
     for target in _resolve(call.hass, call, group=True):
@@ -352,10 +343,9 @@ async def _async_forget_group(call: ServiceCall) -> None:
 
 
 async def _async_forget_snapshot(call: ServiceCall) -> None:
-    """Delete one snapshot of a backup group."""
     if not call.data[ATTR_CONFIRM]:
         raise ServiceValidationError(
-            "Set confirm: true — this deletes the snapshot irreversibly"
+            "Set confirm: true. This action deletes the snapshot. You cannot undo it"
         )
     backup_time = _as_unix(call.data[ATTR_BACKUP_TIME])
 
@@ -384,7 +374,6 @@ async def _async_forget_snapshot(call: ServiceCall) -> None:
 
 
 async def _async_set_protected(call: ServiceCall) -> None:
-    """Protect or unprotect one snapshot against pruning."""
     backup_time = _as_unix(call.data[ATTR_BACKUP_TIME])
     protected = call.data[ATTR_PROTECTED]
 
@@ -435,7 +424,6 @@ SERVICES: tuple[tuple[str, Any, Any, SupportsResponse], ...] = (
 
 
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register every action once, independently of any config entry."""
     for name, handler, schema, response in SERVICES:
         hass.services.async_register(
             DOMAIN, name, handler, schema=schema, supports_response=response

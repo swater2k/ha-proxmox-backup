@@ -1,8 +1,7 @@
-"""Typed models for the Proxmox Backup Server API.
+"""Models for the API of Proxmox Backup Server.
 
-Every model is parsed defensively: PBS adds and removes fields between minor
-releases, and a missing key must never take the whole integration down. Unknown
-keys are kept in ``raw`` so diagnostics can show what the server really sent.
+PBS adds and removes fields between releases. Thus, a missing key must not cause an
+error. ``raw`` keeps the full answer for the diagnostics.
 """
 
 from __future__ import annotations
@@ -12,13 +11,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-# --------------------------------------------------------------------------
-# converters
-# --------------------------------------------------------------------------
-
 
 def as_int(value: Any, default: int | None = None) -> int | None:
-    """Return ``value`` as int, or ``default`` when it is not numeric."""
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -26,7 +20,6 @@ def as_int(value: Any, default: int | None = None) -> int | None:
 
 
 def as_float(value: Any, default: float | None = None) -> float | None:
-    """Return ``value`` as float, or ``default`` when it is not numeric."""
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -34,7 +27,7 @@ def as_float(value: Any, default: float | None = None) -> float | None:
 
 
 def as_bool(value: Any) -> bool:
-    """Return ``value`` as bool. PBS uses 0/1 as well as true/false."""
+    """PBS uses 0 and 1, but also true and false."""
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
@@ -45,10 +38,9 @@ def as_bool(value: Any) -> bool:
 
 
 def as_timestamp(value: Any) -> datetime | None:
-    """Return a UNIX timestamp as aware datetime.
+    """Convert a UNIX timestamp to a datetime with time zone.
 
-    PBS uses 0 for "never" in several places (for example an unknown
-    estimated-full-date), which must become ``None`` and not 1970.
+    PBS uses 0 for "never".
     """
     seconds = as_int(value)
     if not seconds or seconds <= 0:
@@ -59,16 +51,16 @@ def as_timestamp(value: Any) -> datetime | None:
         return None
 
 
-# Values PBS uses for the task lifecycle rather than for its result.
+# These values show the lifecycle of a task, not its result.
 _LIFECYCLE = {"running", "stopped"}
 
 _ESCAPE_RE = re.compile(r"\\+x([0-9a-fA-F]{2})")
 
 
 def unescape_worker_id(value: str | None) -> str | None:
-    r"""Decode the escaping PBS applies to worker ids inside a UPID.
+    r"""Decode the worker ID in a UPID.
 
-    A datastore called ``local-backup`` shows up as ``local\\x2dbackup``.
+    Example: ``local\x2dbackup`` becomes ``local-backup``.
     """
     if not value:
         return value
@@ -76,21 +68,13 @@ def unescape_worker_id(value: str | None) -> str | None:
 
 
 def percentage(used: int | None, total: int | None) -> float | None:
-    """Return used/total as percentage, guarding against division by zero."""
     if used is None or not total:
         return None
     return round(used / total * 100, 2)
 
 
-# --------------------------------------------------------------------------
-# node level
-# --------------------------------------------------------------------------
-
-
 @dataclass(slots=True)
 class VersionInfo:
-    """Answer of ``/version``."""
-
     version: str | None
     release: str | None
     repoid: str | None
@@ -98,7 +82,6 @@ class VersionInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> VersionInfo:
-        """Build from the raw payload."""
         return cls(
             version=raw.get("version"),
             release=raw.get("release"),
@@ -108,7 +91,6 @@ class VersionInfo:
 
     @property
     def full(self) -> str | None:
-        """Return version and release as one display string."""
         if self.version and self.release:
             return f"{self.version}-{self.release}"
         return self.version
@@ -116,8 +98,6 @@ class VersionInfo:
 
 @dataclass(slots=True)
 class NodeStatus:
-    """Answer of ``/nodes/{node}/status``."""
-
     uptime: int | None
     cpu: float | None
     wait: float | None
@@ -135,7 +115,6 @@ class NodeStatus:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> NodeStatus:
-        """Build from the raw payload."""
         memory = raw.get("memory") or {}
         swap = raw.get("swap") or {}
         root = raw.get("root") or {}
@@ -169,38 +148,31 @@ class NodeStatus:
 
     @property
     def cpu_percent(self) -> float | None:
-        """Return CPU load as percentage. PBS reports a 0..1 fraction."""
+        """PBS reports a fraction from 0 to 1."""
         return None if self.cpu is None else round(self.cpu * 100, 2)
 
     @property
     def wait_percent(self) -> float | None:
-        """Return IO wait as percentage."""
         return None if self.wait is None else round(self.wait * 100, 2)
 
     @property
     def memory_percent(self) -> float | None:
-        """Return used memory as percentage."""
         return percentage(self.memory_used, self.memory_total)
 
     @property
     def swap_percent(self) -> float | None:
-        """Return used swap as percentage."""
         return percentage(self.swap_used, self.swap_total)
 
     @property
     def root_percent(self) -> float | None:
-        """Return used root filesystem as percentage."""
         return percentage(self.root_used, self.root_total)
 
     def load_at(self, index: int) -> float | None:
-        """Return the 1/5/15 minute load average, if present."""
         return self.load[index] if len(self.load) > index else None
 
 
 @dataclass(slots=True)
 class ServiceInfo:
-    """One entry of ``/nodes/{node}/services``."""
-
     service: str
     name: str | None
     state: str | None
@@ -208,7 +180,6 @@ class ServiceInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> ServiceInfo:
-        """Build from the raw payload."""
         return cls(
             service=raw.get("service") or raw.get("name") or "unknown",
             name=raw.get("name") or raw.get("desc"),
@@ -218,19 +189,15 @@ class ServiceInfo:
 
     @property
     def is_running(self) -> bool:
-        """Return True when systemd reports the unit as running."""
         return (self.state or "").lower() == "running"
 
     @property
     def is_enabled(self) -> bool:
-        """Return True when the unit is enabled, so it is expected to run."""
         return (self.unit_state or "").lower() in {"enabled", "enabled-runtime"}
 
 
 @dataclass(slots=True)
 class CertificateInfo:
-    """One entry of ``/nodes/{node}/certificates/info``."""
-
     filename: str | None
     not_after: datetime | None
     not_before: datetime | None
@@ -239,7 +206,6 @@ class CertificateInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> CertificateInfo:
-        """Build from the raw payload."""
         return cls(
             filename=raw.get("filename"),
             not_after=as_timestamp(raw.get("notafter")),
@@ -251,8 +217,6 @@ class CertificateInfo:
 
 @dataclass(slots=True)
 class DiskInfo:
-    """One entry of ``/nodes/{node}/disks/list``."""
-
     name: str
     devpath: str | None
     model: str | None
@@ -263,7 +227,6 @@ class DiskInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> DiskInfo:
-        """Build from the raw payload."""
         devpath = raw.get("devpath")
         name = raw.get("name") or (devpath.rsplit("/", 1)[-1] if devpath else "disk")
         wearout = as_float(raw.get("wearout"))
@@ -279,7 +242,7 @@ class DiskInfo:
 
     @property
     def is_healthy(self) -> bool | None:
-        """Return SMART health. ``None`` when the disk reports no verdict."""
+        """Return None if the disk gives no SMART result."""
         status = (self.status or "").lower()
         if status in {"passed", "ok"}:
             return True
@@ -290,15 +253,12 @@ class DiskInfo:
 
 @dataclass(slots=True)
 class SubscriptionInfo:
-    """Answer of ``/nodes/{node}/subscription``."""
-
     status: str | None
     product_name: str | None
     message: str | None
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> SubscriptionInfo:
-        """Build from the raw payload."""
         return cls(
             status=(raw.get("status") or None),
             product_name=raw.get("productname"),
@@ -308,8 +268,6 @@ class SubscriptionInfo:
 
 @dataclass(slots=True)
 class TaskInfo:
-    """One entry of ``/nodes/{node}/tasks``."""
-
     upid: str
     worker_type: str | None
     worker_id: str | None
@@ -321,13 +279,11 @@ class TaskInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> TaskInfo:
-        """Build from the raw payload.
+        """Read a task from one of two endpoints.
 
-        Two endpoints deliver tasks and they disagree on what ``status`` means.
-        The task list puts the outcome there ("OK", "WARNINGS: 3", an error
-        text). The per-task status endpoint puts the lifecycle there
-        ("running", "stopped") and carries the outcome in ``exitstatus``.
-        Both are kept, and ``outcome`` picks whichever actually holds one.
+        The task list has the result in ``status`` ("OK", "WARNINGS: 3" or an error
+        text). The status endpoint has the lifecycle in ``status`` ("running",
+        "stopped") and the result in ``exitstatus``.
         """
         return cls(
             upid=raw.get("upid") or "",
@@ -342,16 +298,11 @@ class TaskInfo:
 
     @property
     def worker_id_decoded(self) -> str | None:
-        """Return the worker id with the UPID escaping removed."""
         return unescape_worker_id(self.worker_id)
 
     @property
     def outcome(self) -> str | None:
-        """Return how the task ended, or None while that is not known yet.
-
-        ``running`` and ``stopped`` are lifecycle values, not outcomes: a task
-        that merely says ``stopped`` finished without reporting how.
-        """
+        """Return the result of the task, or None if the result is not known."""
         if self.exit_status:
             return self.exit_status
         if self.status and self.status.lower() not in _LIFECYCLE:
@@ -360,7 +311,6 @@ class TaskInfo:
 
     @property
     def is_running(self) -> bool:
-        """Return True while the task has not finished."""
         status = (self.status or "").lower()
         if status == "running":
             return True
@@ -370,18 +320,16 @@ class TaskInfo:
 
     @property
     def is_failed(self) -> bool:
-        """Return True for a task that reported anything other than success.
+        """Return True for all results other than ``OK``.
 
-        PBS reports warnings as ``WARNINGS: 3`` and success as ``OK``; anything
-        else is an error string. A task with no reported outcome is not a
-        failure, it is simply unknown.
+        A result with warnings (``WARNINGS: 3``) is also a failure. A task without a
+        result is not a failure.
         """
         outcome = self.outcome
         return outcome is not None and not outcome.startswith("OK")
 
     @property
     def description(self) -> str:
-        """Return a short human readable label for dashboards."""
         if self.worker_id:
             return f"{self.worker_type}: {self.worker_id}"
         return self.worker_type or self.upid
@@ -389,8 +337,6 @@ class TaskInfo:
 
 @dataclass(slots=True)
 class UpdateInfo:
-    """One entry of ``/nodes/{node}/apt/update``."""
-
     package: str
     version: str | None
     old_version: str | None
@@ -398,7 +344,6 @@ class UpdateInfo:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> UpdateInfo:
-        """Build from the raw payload."""
         return cls(
             package=raw.get("Package") or raw.get("package") or "unknown",
             version=raw.get("Version") or raw.get("version"),
@@ -407,15 +352,8 @@ class UpdateInfo:
         )
 
 
-# --------------------------------------------------------------------------
-# datastore level
-# --------------------------------------------------------------------------
-
-
 @dataclass(slots=True)
 class DatastoreUsage:
-    """One entry of ``/status/datastore-usage``."""
-
     store: str
     total: int | None
     used: int | None
@@ -425,7 +363,6 @@ class DatastoreUsage:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> DatastoreUsage:
-        """Build from the raw payload."""
         return cls(
             store=raw.get("store") or "",
             total=as_int(raw.get("total")),
@@ -437,14 +374,11 @@ class DatastoreUsage:
 
     @property
     def used_percent(self) -> float | None:
-        """Return used space as percentage."""
         return percentage(self.used, self.total)
 
 
 @dataclass(slots=True)
 class GcStatus:
-    """Answer of ``/admin/datastore/{store}/gc``."""
-
     last_upid: str | None
     last_run_state: str | None
     last_run_endtime: datetime | None
@@ -460,11 +394,9 @@ class GcStatus:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> GcStatus:
-        """Build from the raw payload."""
         return cls(
-            # PBS 4.2 only sets "upid", and it points at the run that finished
-            # last: its UPID start time equals last-run-endtime minus duration.
-            # It is NOT an indicator that a run is currently in progress.
+            # PBS 4.2 sets only "upid". It is the UPID of the last completed run. It
+            # does not show that a run is in progress.
             last_upid=raw.get("last-run-upid") or raw.get("upid"),
             last_run_state=raw.get("last-run-state"),
             last_run_endtime=as_timestamp(raw.get("last-run-endtime")),
@@ -481,10 +413,9 @@ class GcStatus:
 
     @property
     def state(self) -> str:
-        """Return the outcome of the last finished run.
+        """Return the result of the last completed run.
 
-        Whether a run is in progress is decided from the running task list, not
-        from here: the presence of a UPID says nothing about that.
+        The task list shows if a run is in progress.
         """
         if not self.last_run_state:
             return "unknown"
@@ -494,10 +425,9 @@ class GcStatus:
 
     @property
     def deduplication_factor(self) -> float | None:
-        """Return the dedup factor the PBS web UI shows.
+        """Return the same deduplication factor as the PBS web interface.
 
-        Logical data referenced by all indexes divided by the bytes actually
-        occupied on disk.
+        This is the referenced data divided by the data on the disk.
         """
         if not self.index_data_bytes or not self.disk_bytes:
             return None
@@ -506,8 +436,6 @@ class GcStatus:
 
 @dataclass(slots=True)
 class DatastoreConfig:
-    """One entry of ``/config/datastore``."""
-
     name: str
     path: str | None
     comment: str | None
@@ -518,7 +446,6 @@ class DatastoreConfig:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> DatastoreConfig:
-        """Build from the raw payload."""
         return cls(
             name=raw.get("name") or raw.get("store") or "",
             path=raw.get("path"),
@@ -531,20 +458,16 @@ class DatastoreConfig:
 
     @property
     def in_maintenance(self) -> bool:
-        """Return True when any maintenance mode is configured."""
         return bool(self.maintenance_mode)
 
 
 @dataclass(slots=True)
 class ActiveOperations:
-    """Answer of ``/admin/datastore/{store}/active-operations``."""
-
     read: int
     write: int
 
     @classmethod
     def from_api(cls, raw: dict[str, Any]) -> ActiveOperations:
-        """Build from the raw payload."""
         return cls(
             read=as_int(raw.get("read"), 0) or 0,
             write=as_int(raw.get("write"), 0) or 0,
@@ -553,8 +476,6 @@ class ActiveOperations:
 
 @dataclass(slots=True)
 class BackupGroup:
-    """One entry of ``/admin/datastore/{store}/groups``."""
-
     backup_type: str
     backup_id: str
     namespace: str
@@ -565,7 +486,6 @@ class BackupGroup:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any], namespace: str = "") -> BackupGroup:
-        """Build from the raw payload."""
         return cls(
             backup_type=raw.get("backup-type") or "host",
             backup_id=str(raw.get("backup-id") or ""),
@@ -578,15 +498,13 @@ class BackupGroup:
 
     @property
     def key(self) -> str:
-        """Return a stable identifier including the namespace."""
+        """Return a stable ID that includes the namespace."""
         prefix = f"{self.namespace}/" if self.namespace else ""
         return f"{prefix}{self.backup_type}/{self.backup_id}"
 
 
 @dataclass(slots=True)
 class Snapshot:
-    """One entry of ``/admin/datastore/{store}/snapshots``."""
-
     backup_type: str
     backup_id: str
     namespace: str
@@ -599,7 +517,6 @@ class Snapshot:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any], namespace: str = "") -> Snapshot:
-        """Build from the raw payload."""
         verification = raw.get("verification") or {}
         return cls(
             backup_type=raw.get("backup-type") or "host",
@@ -615,15 +532,12 @@ class Snapshot:
 
     @property
     def group_key(self) -> str:
-        """Return the key of the group this snapshot belongs to."""
         prefix = f"{self.namespace}/" if self.namespace else ""
         return f"{prefix}{self.backup_type}/{self.backup_id}"
 
 
 @dataclass(slots=True)
 class JobStatus:
-    """One entry of ``/admin/prune``, ``/admin/verify`` or ``/admin/sync``."""
-
     job_id: str
     kind: str
     store: str | None
@@ -637,7 +551,6 @@ class JobStatus:
 
     @classmethod
     def from_api(cls, raw: dict[str, Any], kind: str) -> JobStatus:
-        """Build from the raw payload."""
         return cls(
             job_id=raw.get("id") or "",
             kind=kind,
@@ -653,7 +566,6 @@ class JobStatus:
 
     @property
     def state(self) -> str:
-        """Return a normalised state for the enum sensor."""
         if self.disabled:
             return "disabled"
         if not self.last_run_state:

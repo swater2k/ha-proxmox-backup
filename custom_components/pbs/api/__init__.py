@@ -1,5 +1,3 @@
-"""Home Assistant agnostic client for the Proxmox Backup Server API."""
-
 from .client import PbsClient
 from .exceptions import (
     PbsApiError,

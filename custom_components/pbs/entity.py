@@ -1,12 +1,7 @@
-"""Shared entity base classes and device definitions.
+"""Base classes for the entities.
 
-Device layout, one level per PBS concept:
-
-    PBS instance  ->  Datastore  ->  Backup group
-
-The instance is the ``via_device`` of every datastore, and each datastore the
-``via_device`` of its groups, so Home Assistant draws the hierarchy and removing
-the entry cleans all of them up.
+Devices: PBS instance -> datastore -> backup group. ``via_device`` connects each level
+to the level above it.
 """
 
 from __future__ import annotations
@@ -21,7 +16,6 @@ from .coordinator import GroupStats, PbsBaseCoordinator, PbsConfigEntry, PbsRunt
 
 
 def instance_device_info(entry: PbsConfigEntry) -> DeviceInfo:
-    """Return the device representing the PBS host itself."""
     runtime = entry.runtime_data
     version = runtime.slow.data.version if runtime.slow.data else None
     return DeviceInfo(
@@ -35,12 +29,10 @@ def instance_device_info(entry: PbsConfigEntry) -> DeviceInfo:
 
 
 def datastore_device_id(runtime: PbsRuntimeData, store: str) -> str:
-    """Return the registry identifier of a datastore device."""
     return f"{runtime.root_id}_datastore_{store}"
 
 
 def datastore_device_info(entry: PbsConfigEntry, store: str) -> DeviceInfo:
-    """Return the device representing one datastore."""
     runtime = entry.runtime_data
     return DeviceInfo(
         identifiers={(DOMAIN, datastore_device_id(runtime, store))},
@@ -52,14 +44,12 @@ def datastore_device_info(entry: PbsConfigEntry, store: str) -> DeviceInfo:
 
 
 def group_device_id(runtime: PbsRuntimeData, store: str, key: str) -> str:
-    """Return the registry identifier of a backup group device."""
     return f"{runtime.root_id}_group_{store}_{key}"
 
 
 def group_device_info(
     entry: PbsConfigEntry, store: str, stats: GroupStats
 ) -> DeviceInfo:
-    """Return the device representing one backup group."""
     runtime = entry.runtime_data
     return DeviceInfo(
         identifiers={(DOMAIN, group_device_id(runtime, store, stats.key))},
@@ -71,8 +61,6 @@ def group_device_info(
 
 
 class PbsInstanceEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
-    """Base class for entities that describe the PBS host."""
-
     _attr_has_entity_name = True
 
     def __init__(
@@ -81,7 +69,6 @@ class PbsInstanceEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
         coordinator: PbsBaseCoordinator[Any],
         key: str,
     ) -> None:
-        """Bind the entity to the instance device."""
         super().__init__(coordinator)
         self.entry = entry
         self._attr_unique_id = f"{entry.runtime_data.root_id}_{key}"
@@ -89,8 +76,6 @@ class PbsInstanceEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
 
 
 class PbsDatastoreEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
-    """Base class for entities that describe one datastore."""
-
     _attr_has_entity_name = True
 
     def __init__(
@@ -100,7 +85,6 @@ class PbsDatastoreEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
         store: str,
         key: str,
     ) -> None:
-        """Bind the entity to the datastore device."""
         super().__init__(coordinator)
         self.entry = entry
         self.store = store
@@ -109,10 +93,10 @@ class PbsDatastoreEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
 
 
 class PbsGroupEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
-    """Base class for entities that describe one backup group.
+    """The group key includes the namespace.
 
-    The group key carries the namespace, so a guest with the same VMID in two
-    namespaces stays two distinct devices.
+    Thus, two guests with the same VMID in different namespaces have different
+    devices.
     """
 
     _attr_has_entity_name = True
@@ -125,7 +109,6 @@ class PbsGroupEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
         stats: GroupStats,
         key: str,
     ) -> None:
-        """Bind the entity to the backup group device."""
         super().__init__(coordinator)
         self.entry = entry
         self.store = store
@@ -137,11 +120,9 @@ class PbsGroupEntity(CoordinatorEntity[PbsBaseCoordinator[Any]]):
 
     @property
     def stats(self) -> GroupStats | None:
-        """Return the current aggregation for this group, if it still exists."""
         data = self.coordinator.data.datastores.get(self.store)
         return data.stats.get(self.group_key) if data else None
 
     @property
     def available(self) -> bool:
-        """Return False once the group is gone from PBS."""
         return super().available and self.stats is not None

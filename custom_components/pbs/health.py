@@ -1,9 +1,4 @@
-"""Health evaluation for the aggregated status sensors.
-
-Kept free of Home Assistant imports so the rules can be unit tested against
-captured fixtures without a running instance. Everything in here answers one
-question: what is currently wrong, and how bad is it?
-"""
+"""Rules for the status sensors. This module does not import Home Assistant."""
 
 from __future__ import annotations
 
@@ -32,22 +27,18 @@ _RANK = {STATE_OK: 0, STATE_WARNING: 1, STATE_CRITICAL: 2}
 
 @dataclass(frozen=True, slots=True)
 class Finding:
-    """One concrete thing that is wrong."""
-
     level: str
     scope: str
     message: str
 
 
 def worst(findings: list[Finding]) -> str:
-    """Return the overall state implied by a list of findings."""
     if not findings:
         return STATE_OK
     return max((finding.level for finding in findings), key=lambda level: _RANK[level])
 
 
 def _age_days(stamp: datetime | None) -> float | None:
-    """Return how many days ago ``stamp`` was."""
     if stamp is None:
         return None
     return (datetime.now(UTC) - stamp).total_seconds() / 86400
@@ -56,7 +47,6 @@ def _age_days(stamp: datetime | None) -> float | None:
 def datastore_findings(
     store: str, fast: Any, medium: Any, options: dict[str, Any]
 ) -> list[Finding]:
-    """Evaluate one datastore: space, garbage collection and verification."""
     findings: list[Finding] = []
     warning = options.get(CONF_USAGE_WARNING, DEFAULT_USAGE_WARNING)
     critical = options.get(CONF_USAGE_CRITICAL, DEFAULT_USAGE_CRITICAL)
@@ -130,7 +120,6 @@ def datastore_findings(
 
 
 def group_findings(medium: Any, options: dict[str, Any]) -> list[Finding]:
-    """Evaluate every backup group: is its newest backup recent enough."""
     stale_days = options.get(CONF_STALE_DAYS, DEFAULT_STALE_DAYS)
     findings: list[Finding] = []
 
@@ -154,7 +143,6 @@ def group_findings(medium: Any, options: dict[str, Any]) -> list[Finding]:
 def instance_findings(
     fast: Any, medium: Any, slow: Any, options: dict[str, Any]
 ) -> list[Finding]:
-    """Evaluate the whole server: every datastore, group, job, task and disk."""
     findings: list[Finding] = []
 
     if medium is not None:
@@ -192,6 +180,6 @@ def instance_findings(
                 Finding(STATE_CRITICAL, "disks", f"disk {disk.name} failed SMART")
             )
 
-    # Stable order: worst first, then alphabetical. Without this the attribute
-    # would reshuffle on every poll and spam the recorder with state changes.
+    # Keep the order stable. Without this, the attribute changes at each poll and adds
+    # states to the recorder.
     return sorted(findings, key=lambda f: (-_RANK[f.level], f.message))

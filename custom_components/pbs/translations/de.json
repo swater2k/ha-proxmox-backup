@@ -18,7 +18,7 @@
       },
       "datastores": {
         "title": "Datastores auswählen",
-        "description": "Nur für die ausgewählten Datastores werden Entitäten angelegt.",
+        "description": "Nur die ausgewählten Datastores bekommen Entitäten.",
         "data": {
           "datastores": "Datastores"
         }
@@ -44,15 +44,15 @@
     },
     "error": {
       "cannot_connect": "Der Host ist nicht erreichbar. Prüfe Adresse, Port und ob die TLS-Prüfung ausgeschaltet sein muss.",
-      "invalid_auth": "Der Token wurde abgelehnt. Prüfe Token-ID und Secret.",
+      "invalid_auth": "Der Server akzeptiert den Token nicht. Prüfe Token-ID und Secret.",
       "insufficient_permissions": "Der Token ist gültig, hat aber keinen Lesezugriff. Vergib DatastoreAdmin (oder DatastoreAudit) auf dem Datastore.",
-      "no_datastores": "Die Anmeldung hat geklappt, es ist aber kein Datastore sichtbar. PBS bildet die Schnittmenge aus Benutzer- und Token-Rechten, die ACL muss also zweimal gesetzt werden: einmal für ha@pbs und einmal für ha@pbs!homeassistant.",
+      "no_datastores": "Die Anmeldung war erfolgreich, aber der Token kann keinen Datastore lesen. PBS braucht die ACL für den Benutzer (ha@pbs) und für den Token (ha@pbs!homeassistant).",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Log."
     },
     "abort": {
       "already_configured": "Dieser Proxmox Backup Server ist bereits eingerichtet.",
-      "reauth_successful": "Der Token wurde erneuert.",
-      "reconfigure_successful": "Die Verbindung wurde aktualisiert.",
+      "reauth_successful": "Der neue Token ist aktiv.",
+      "reconfigure_successful": "Die neuen Verbindungsdaten sind aktiv.",
       "wrong_server": "Diese Zugangsdaten gehören zu einem anderen Proxmox Backup Server."
     }
   },
@@ -359,13 +359,13 @@
         },
         "outdated_after": {
           "name": "Erneut prüfen nach",
-          "description": "Tage, nach denen ein bestandener Snapshot erneut geprüft wird."
+          "description": "Anzahl der Tage, bis PBS einen Snapshot noch einmal prüft."
         }
       }
     },
     "prune": {
       "name": "Prune",
-      "description": "Wendet eine Aufbewahrungsregel auf eine Backup-Gruppe an. Standardmäßig ein Probelauf, der nur meldet, was ein echter Lauf löschen würde.",
+      "description": "Wendet eine Aufbewahrungsregel auf eine Backup-Gruppe an. Der Standard ist ein Probelauf. Er zeigt nur, was ein echter Lauf löscht.",
       "fields": {
         "device_id": {
           "name": "Gerät",
@@ -381,29 +381,29 @@
         },
         "keep_hourly": {
           "name": "Stündlich behalten",
-          "description": "Anzahl Stunden, für die je ein Snapshot bleibt."
+          "description": "Anzahl der Stunden, für die ein Snapshot bleibt."
         },
         "keep_daily": {
           "name": "Täglich behalten",
-          "description": "Anzahl Tage, für die je ein Snapshot bleibt."
+          "description": "Anzahl der Tage, für die ein Snapshot bleibt."
         },
         "keep_weekly": {
           "name": "Wöchentlich behalten",
-          "description": "Anzahl Wochen, für die je ein Snapshot bleibt."
+          "description": "Anzahl der Wochen, für die ein Snapshot bleibt."
         },
         "keep_monthly": {
           "name": "Monatlich behalten",
-          "description": "Anzahl Monate, für die je ein Snapshot bleibt."
+          "description": "Anzahl der Monate, für die ein Snapshot bleibt."
         },
         "keep_yearly": {
           "name": "Jährlich behalten",
-          "description": "Anzahl Jahre, für die je ein Snapshot bleibt."
+          "description": "Anzahl der Jahre, für die ein Snapshot bleibt."
         }
       }
     },
     "forget_group": {
       "name": "Backup-Gruppe löschen",
-      "description": "Löscht eine Backup-Gruppe samt aller Snapshots. Unwiderruflich.",
+      "description": "Löscht eine Backup-Gruppe mit allen Snapshots. Diese Aktion ist nicht umkehrbar.",
       "fields": {
         "device_id": {
           "name": "Gerät",
@@ -411,7 +411,7 @@
         },
         "confirm": {
           "name": "Bestätigen",
-          "description": "Muss an sein; schützt vor einem versehentlichen Aufruf."
+          "description": "Muss an sein. Das verhindert ein versehentliches Löschen."
         }
       }
     },
@@ -429,7 +429,7 @@
         },
         "confirm": {
           "name": "Bestätigen",
-          "description": "Muss an sein; schützt vor einem versehentlichen Aufruf."
+          "description": "Muss an sein. Das verhindert ein versehentliches Löschen."
         }
       }
     },

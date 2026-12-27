@@ -1,8 +1,7 @@
-"""Select platform: the maintenance mode of a datastore.
+"""Maintenance mode of a datastore.
 
-A select rather than a switch because PBS knows more than on and off: read-only
-keeps backups readable while blocking writes, which is what you want during a
-long verification.
+This is a select, because PBS has two modes. In the read-only mode, clients can read
+backups but cannot write them.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ async def async_setup_entry(
     entry: PbsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the maintenance selects, if the options allow write actions."""
     runtime = entry.runtime_data
     if not runtime.allow_write:
         return
@@ -36,21 +34,17 @@ async def async_setup_entry(
 
 
 class PbsMaintenanceSelect(PbsDatastoreEntity, SelectEntity):
-    """Read and set the maintenance mode of one datastore."""
-
     _attr_options = MAINTENANCE_MODES
     _attr_translation_key = "maintenance_mode"
 
     def __init__(self, entry: PbsConfigEntry, coordinator, store: str) -> None:
-        """Set up the maintenance mode select."""
         super().__init__(entry, coordinator, store, "maintenance_mode")
 
     @property
     def current_option(self) -> str:
-        """Return the configured mode, normalised onto the known options.
+        """Return only the mode.
 
-        PBS may store a mode together with a message, as in
-        ``offline,message=...``; only the mode itself is of interest here.
+        PBS can also keep a message: ``offline,message=...``.
         """
         data = self.coordinator.data.datastores.get(self.store)
         raw = data.config.maintenance_mode if data and data.config else None
@@ -60,7 +54,6 @@ class PbsMaintenanceSelect(PbsDatastoreEntity, SelectEntity):
         return mode if mode in MAINTENANCE_MODES else MAINTENANCE_OFF
 
     async def async_select_option(self, option: str) -> None:
-        """Set or clear the maintenance mode."""
         runtime = self.entry.runtime_data
         mode = None if option == MAINTENANCE_OFF else option
         try:

@@ -3,10 +3,10 @@ rules:
   config-flow: done
   test-before-configure: done
   unique-config-entry: done
-  config-flow-test-coverage: todo # milestone 5
+  config-flow-test-coverage: todo
   runtime-data: done
   test-before-setup: done
-  appropriate-polling: done # 60 s / 5 min / 6 h, split by rate of change
+  appropriate-polling: done # 60 s, 5 min and 6 h
   entity-unique-id: done
   has-entity-name: done
   entity-event-setup:
@@ -21,16 +21,16 @@ rules:
   docs-installation-instructions: done
   docs-removal-instructions: done
   docs-actions: done
-  brands: done # local brand assets; a PR to home-assistant/brands is still open
+  brands: done # The icon is not in home-assistant/brands.
 
   # Silver
   config-entry-unloading: done
-  log-when-unavailable: done # capability denials are logged once
+  log-when-unavailable: done
   entity-unavailable: done
   action-exceptions: done
   reauthentication-flow: done
   parallel-updates: done
-  test-coverage: todo # milestone 5
+  test-coverage: todo
   integration-owner: done
   docs-installation-parameters: done
   docs-configuration-parameters: done
@@ -49,7 +49,7 @@ rules:
     comment: See discovery.
   docs-data-update: todo
   docs-examples: todo
-  docs-known-limitations: done # PBS cannot start backups, documented in the README
+  docs-known-limitations: done
   docs-supported-devices: done
   docs-supported-functions: done
   docs-troubleshooting: done
@@ -57,9 +57,9 @@ rules:
   dynamic-devices: done
   diagnostics: done
   exception-translations: todo
-  icon-translations: todo # milestone 4
+  icon-translations: todo
   reconfiguration-flow: done
-  repair-issues: todo # milestone 4, missing ACL should raise a repair
+  repair-issues: todo # A missing ACL must cause a repair issue.
   stale-devices: done
 
   # Platinum

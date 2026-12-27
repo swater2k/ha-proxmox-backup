@@ -1,8 +1,4 @@
-"""Sensor platform for Proxmox Backup Server.
-
-Entities are declared as descriptions with a ``source`` naming the coordinator
-they belong to, so each one only wakes up when its own data actually changed.
-"""
+"""Sensors. ``source`` in the description gives the coordinator of the entity."""
 
 from __future__ import annotations
 
@@ -53,15 +49,13 @@ VERIFY_STATES = ["ok", "partial", "failed", "none"]
 JOB_STATES = ["ok", "error", "disabled", "unknown"]
 ACTION_STATES = ["running", "ok", "error"]
 
-# Boot time is derived from an uptime counter, so it jitters by a second on
-# every poll. Only publish a new value when the drift is larger than this.
+# The uptime counter changes the calculated boot time at each poll. The sensor ignores
+# changes below this limit.
 BOOT_TIME_TOLERANCE = timedelta(seconds=90)
 
 
 @dataclass(frozen=True, kw_only=True)
 class PbsSensorDescription(SensorEntityDescription):
-    """Describes an instance level sensor."""
-
     source: str
     value_fn: Callable[[Any], StateType | datetime]
     attributes_fn: Callable[[Any], dict[str, Any]] | None = None
@@ -70,8 +64,6 @@ class PbsSensorDescription(SensorEntityDescription):
 
 @dataclass(frozen=True, kw_only=True)
 class PbsDatastoreSensorDescription(SensorEntityDescription):
-    """Describes a datastore level sensor."""
-
     source: str
     value_fn: Callable[[Any, str], StateType | datetime]
     attributes_fn: Callable[[Any, str], dict[str, Any]] | None = None
@@ -79,34 +71,29 @@ class PbsDatastoreSensorDescription(SensorEntityDescription):
 
 
 def _node(data: FastData) -> bool:
-    """Return True when the host status could be read."""
     return data.node is not None
 
 
 def _usage(data: FastData, store: str) -> bool:
-    """Return True when usage for this datastore is present."""
     return store in data.usage
 
 
 def _store(data: MediumData, store: str) -> bool:
-    """Return True when medium data for this datastore is present."""
     return store in data.datastores
 
 
 def _gc(data: MediumData, store: str) -> Any:
-    """Return the GC status of a datastore, or None."""
     entry = data.datastores.get(store)
     return entry.gc if entry else None
 
 
 def _config(data: MediumData, store: str) -> Any:
-    """Return the configuration of a datastore, or None."""
     entry = data.datastores.get(store)
     return entry.config if entry else None
 
 
 def _schedule(data: MediumData, store: str) -> str | None:
-    """Return the GC schedule, preferring the GC endpoint over the config."""
+    """Use the GC endpoint first, and then the configuration."""
     gc = _gc(data, store)
     if gc is not None and gc.schedule:
         return gc.schedule
@@ -115,7 +102,6 @@ def _schedule(data: MediumData, store: str) -> str | None:
 
 
 def _subscription_state(data: SlowData) -> str:
-    """Map the PBS subscription status onto the declared enum options."""
     status = (data.subscription.status if data.subscription else None) or "unknown"
     status = status.lower()
     return status if status in SUBSCRIPTION_STATES else "unknown"
@@ -539,8 +525,6 @@ DATASTORE_SENSORS: tuple[PbsDatastoreSensorDescription, ...] = (
 
 @dataclass(frozen=True, kw_only=True)
 class PbsGroupSensorDescription(SensorEntityDescription):
-    """Describes a backup group level sensor."""
-
     value_fn: Callable[[GroupStats], StateType | datetime]
     attributes_fn: Callable[[GroupStats], dict[str, Any]] | None = None
 
@@ -607,7 +591,6 @@ async def async_setup_entry(
     entry: PbsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up all sensors of one config entry."""
     runtime = entry.runtime_data
     entities: list[SensorEntity] = [
         PbsSensor(entry, runtime.coordinator(description.source), description)
@@ -629,8 +612,8 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
-    # Backup groups and jobs appear and disappear while the integration runs:
-    # a new LXC gets its device on the next poll, without a reload.
+    # New backup groups and jobs get their entities at the next poll, without a
+    # reload.
     known_groups: set[tuple[str, str]] = set()
     known_jobs: set[tuple[str, str]] = set()
 
@@ -669,70 +652,56 @@ async def async_setup_entry(
 
 
 class PbsSensor(PbsInstanceEntity, SensorEntity):
-    """Sensor describing the PBS host."""
-
     entity_description: PbsSensorDescription
 
     def __init__(self, entry, coordinator, description: PbsSensorDescription) -> None:
-        """Store the description and build the unique id from its key."""
         super().__init__(entry, coordinator, description.key)
         self.entity_description = description
 
     @property
     def available(self) -> bool:
-        """Return False when the underlying data could not be read."""
         return super().available and self.entity_description.available_fn(
             self.coordinator.data
         )
 
     @property
     def native_value(self) -> StateType | datetime:
-        """Return the current value."""
         return self.entity_description.value_fn(self.coordinator.data)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return additional context for dashboards and automations."""
         if self.entity_description.attributes_fn is None:
             return None
         return self.entity_description.attributes_fn(self.coordinator.data)
 
 
 class PbsDatastoreSensor(PbsDatastoreEntity, SensorEntity):
-    """Sensor describing one datastore."""
-
     entity_description: PbsDatastoreSensorDescription
 
     def __init__(
         self, entry, coordinator, store: str, description: PbsDatastoreSensorDescription
     ) -> None:
-        """Store the description and build the unique id from its key."""
         super().__init__(entry, coordinator, store, description.key)
         self.entity_description = description
 
     @property
     def available(self) -> bool:
-        """Return False when the underlying data could not be read."""
         return super().available and self.entity_description.available_fn(
             self.coordinator.data, self.store
         )
 
     @property
     def native_value(self) -> StateType | datetime:
-        """Return the current value."""
         return self.entity_description.value_fn(self.coordinator.data, self.store)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return additional context for dashboards and automations."""
         if self.entity_description.attributes_fn is None:
             return None
         return self.entity_description.attributes_fn(self.coordinator.data, self.store)
 
 
 class PbsGroupSensor(PbsGroupEntity, SensorEntity):
-    """Sensor describing one backup group."""
-
     entity_description: PbsGroupSensorDescription
 
     def __init__(
@@ -743,19 +712,16 @@ class PbsGroupSensor(PbsGroupEntity, SensorEntity):
         stats: GroupStats,
         description: PbsGroupSensorDescription,
     ) -> None:
-        """Store the description and build the unique id from its key."""
         super().__init__(entry, coordinator, store, stats, description.key)
         self.entity_description = description
 
     @property
     def native_value(self) -> StateType | datetime:
-        """Return the current value."""
         stats = self.stats
         return self.entity_description.value_fn(stats) if stats else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return additional context for dashboards and automations."""
         stats = self.stats
         if stats is None or self.entity_description.attributes_fn is None:
             return None
@@ -763,10 +729,7 @@ class PbsGroupSensor(PbsGroupEntity, SensorEntity):
 
 
 class PbsJobEntity(PbsDatastoreEntity):
-    """Base class for the configured prune, verify and sync jobs."""
-
     def __init__(self, entry, coordinator, job: JobStatus, suffix: str) -> None:
-        """Bind the entity to the datastore the job works on."""
         super().__init__(
             entry, coordinator, job.store or "", f"job_{job.kind}_{job.job_id}_{suffix}"
         )
@@ -779,7 +742,6 @@ class PbsJobEntity(PbsDatastoreEntity):
 
     @property
     def job(self) -> JobStatus | None:
-        """Return the current state of this job, if it still exists."""
         return next(
             (
                 job
@@ -791,30 +753,24 @@ class PbsJobEntity(PbsDatastoreEntity):
 
     @property
     def available(self) -> bool:
-        """Return False once the job was deleted on the server."""
         return super().available and self.job is not None
 
 
 class PbsJobStateSensor(PbsJobEntity, SensorEntity):
-    """Result of the last run of one configured job."""
-
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = JOB_STATES
     _attr_translation_key = "job_state"
 
     def __init__(self, entry, coordinator, job: JobStatus) -> None:
-        """Set up the job state sensor."""
         super().__init__(entry, coordinator, job, "state")
 
     @property
     def native_value(self) -> str | None:
-        """Return the normalised job state."""
         job = self.job
         return job.state if job else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose schedule and next run so automations can plan around them."""
         job = self.job
         if job is None:
             return None
@@ -827,28 +783,23 @@ class PbsJobStateSensor(PbsJobEntity, SensorEntity):
 
 
 class PbsJobLastRunSensor(PbsJobEntity, SensorEntity):
-    """When one configured job last finished."""
-
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_translation_key = "job_last_run"
 
     def __init__(self, entry, coordinator, job: JobStatus) -> None:
-        """Set up the job last run sensor."""
         super().__init__(entry, coordinator, job, "last_run")
 
     @property
     def native_value(self) -> datetime | None:
-        """Return the end time of the last run."""
         job = self.job
         return job.last_run_endtime if job else None
 
 
 class PbsOverallStatusSensor(PbsInstanceEntity, SensorEntity):
-    """Aggregated status over the whole server.
+    """Status of the full server.
 
-    The single entity to put on a dashboard: it folds space, garbage
-    collection, verification, backup freshness, jobs, services and disks into
-    one value, with the individual findings as an attribute.
+    It includes space, garbage collection, verification, backup age, jobs, services
+    and disks. An attribute contains the problems.
     """
 
     _attr_device_class = SensorDeviceClass.ENUM
@@ -856,11 +807,9 @@ class PbsOverallStatusSensor(PbsInstanceEntity, SensorEntity):
     _attr_translation_key = "overall_status"
 
     def __init__(self, entry, coordinator) -> None:
-        """Set up the overall status sensor."""
         super().__init__(entry, coordinator, "overall_status")
 
     def _findings(self) -> list[health.Finding]:
-        """Collect every current finding across all three coordinators."""
         runtime = self.entry.runtime_data
         return health.instance_findings(
             runtime.fast.data,
@@ -871,12 +820,10 @@ class PbsOverallStatusSensor(PbsInstanceEntity, SensorEntity):
 
     @property
     def native_value(self) -> str:
-        """Return ok, warning or critical."""
         return health.worst(self._findings())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose the reasons so a notification can quote them."""
         findings = self._findings()
         return {
             "findings": [finding.message for finding in findings],
@@ -886,43 +833,37 @@ class PbsOverallStatusSensor(PbsInstanceEntity, SensorEntity):
 
 
 class PbsStaleGroupsSensor(PbsInstanceEntity, SensorEntity):
-    """How many backup groups have no recent backup."""
+    """Number of backup groups without a recent backup."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "stale_groups"
 
     def __init__(self, entry, coordinator) -> None:
-        """Set up the stale group counter."""
         super().__init__(entry, coordinator, "stale_groups")
 
     def _stale(self) -> list[health.Finding]:
-        """Return the findings for groups without a recent backup."""
         return health.group_findings(self.coordinator.data, dict(self.entry.options))
 
     @property
     def native_value(self) -> int:
-        """Return the number of stale groups."""
         return len(self._stale())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Name the affected groups."""
         return {"groups": [finding.message for finding in self._stale()]}
 
 
 class PbsOldestBackupSensor(PbsInstanceEntity, SensorEntity):
-    """The oldest of all the newest backups, across every group."""
+    """Time of the oldest last backup of all groups."""
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_translation_key = "oldest_backup"
 
     def __init__(self, entry, coordinator) -> None:
-        """Set up the oldest backup sensor."""
         super().__init__(entry, coordinator, "oldest_backup")
 
     @property
     def native_value(self) -> datetime | None:
-        """Return the least recent last-backup timestamp."""
         stamps = [
             stats.last_backup
             for _store, stats in self.coordinator.data.all_groups()
@@ -934,9 +875,8 @@ class PbsOldestBackupSensor(PbsInstanceEntity, SensorEntity):
 class PbsBootTimeSensor(PbsInstanceEntity, SensorEntity):
     """Boot time of the PBS host.
 
-    Derived from the uptime counter, which drifts by a second on every poll.
-    Publishing that would create a new state every minute and pollute the
-    recorder, so the value only moves when the drift becomes significant.
+    The integration calculates it from the uptime counter. Small changes are ignored,
+    because each change adds a state to the recorder.
     """
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -944,18 +884,15 @@ class PbsBootTimeSensor(PbsInstanceEntity, SensorEntity):
     _attr_translation_key = "boot_time"
 
     def __init__(self, entry, coordinator) -> None:
-        """Set up the boot time sensor."""
         super().__init__(entry, coordinator, "boot_time")
         self._value: datetime | None = None
 
     @property
     def available(self) -> bool:
-        """Return False when the host status could not be read."""
         return super().available and self.coordinator.data.node is not None
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Recalculate the boot time, ignoring sub minute drift."""
         node = self.coordinator.data.node
         if node is None or node.uptime is None:
             super()._handle_coordinator_update()
@@ -967,7 +904,6 @@ class PbsBootTimeSensor(PbsInstanceEntity, SensorEntity):
 
     @property
     def native_value(self) -> datetime | None:
-        """Return the boot time."""
         if self._value is None:
             node = self.coordinator.data.node
             if node is not None and node.uptime is not None:
@@ -976,10 +912,10 @@ class PbsBootTimeSensor(PbsInstanceEntity, SensorEntity):
 
 
 class PbsLastActionSensor(PbsInstanceEntity, SensorEntity):
-    """Outcome of the last action this integration triggered.
+    """Result of the last action from this integration.
 
-    Subscribes to the task tracker as well as the coordinator, so it flips to
-    running the moment a button is pressed instead of at the next poll.
+    The entity also listens to the task tracker. Thus, it changes immediately after
+    the user pushes a button.
     """
 
     _attr_device_class = SensorDeviceClass.ENUM
@@ -987,11 +923,9 @@ class PbsLastActionSensor(PbsInstanceEntity, SensorEntity):
     _attr_translation_key = "last_action"
 
     def __init__(self, entry, coordinator) -> None:
-        """Set up the last action sensor."""
         super().__init__(entry, coordinator, "last_action")
 
     async def async_added_to_hass(self) -> None:
-        """Listen to the task tracker on top of the coordinator."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self.entry.runtime_data.tasks.async_add_listener(self.async_write_ha_state)
@@ -999,13 +933,11 @@ class PbsLastActionSensor(PbsInstanceEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Return running, ok or error for the most recent action."""
         last = self.entry.runtime_data.tasks.last
         return last["state"] if last else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose what was triggered, on what, and how it ended."""
         last = self.entry.runtime_data.tasks.last
         if not last:
             return {}

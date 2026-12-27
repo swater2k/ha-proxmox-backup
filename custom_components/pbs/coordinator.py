@@ -1,9 +1,7 @@
-"""Data update coordinators for the Proxmox Backup Server integration.
+"""Coordinators for data that changes at different rates.
 
-Three coordinators instead of one, because the data has very different rates of
-change: host load moves every minute, backup groups every few hours, and the
-certificate expiry once a year. Polling everything at the fastest rate would be
-wasteful and is explicitly discouraged by the integration quality scale.
+The host load changes each minute. The backup groups change after some hours. The
+certificates change approximately one time each year.
 """
 
 from __future__ import annotations
@@ -64,51 +62,40 @@ from .tasks import PbsTaskTracker
 
 
 class Capabilities:
-    """Remembers which endpoints the token is not allowed to read.
+    """Keeps a list of the endpoints that the token cannot read.
 
-    PBS intersects user and token ACLs, so a partially privileged token is
-    common. Losing SMART data must not take the whole integration down, it must
-    only hide the affected entities.
+    This is a usual condition. It hides only the applicable entities.
     """
 
     def __init__(self) -> None:
-        """Start out assuming everything works."""
         self.missing: set[str] = set()
 
     def mark_missing(self, capability: str, error: Exception) -> None:
-        """Record a denied endpoint and log it exactly once."""
+        """Write only one log message for each endpoint."""
         if capability not in self.missing:
             LOGGER.warning(
-                "PBS denied access to '%s' (%s). The matching entities stay "
-                "unavailable. Remember that PBS needs the ACL on the user *and* "
-                "on the token",
+                "PBS denied access to '%s' (%s). The related entities stay "
+                "unavailable. PBS needs the ACL for the user and for the token",
                 capability,
                 error,
             )
             self.missing.add(capability)
 
     def mark_available(self, capability: str) -> None:
-        """Clear a previously denied endpoint after permissions were fixed."""
         if capability in self.missing:
-            LOGGER.info("PBS access to '%s' works again", capability)
+            LOGGER.info("PBS access to '%s' operates again", capability)
             self.missing.discard(capability)
 
     def has(self, capability: str) -> bool:
-        """Return True when the endpoint is readable."""
         return capability not in self.missing
-
-
-# --------------------------------------------------------------------------
-# coordinator payloads
-# --------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
 class GroupStats:
-    """Per group aggregation, computed from the snapshot list.
+    """Totals for one backup group.
 
-    Built here rather than per entity so the expensive snapshot call happens
-    once for the whole datastore instead of once per guest.
+    The coordinator calculates them one time for the full datastore. Thus, one
+    snapshot call is sufficient.
     """
 
     key: str
@@ -129,7 +116,7 @@ class GroupStats:
 
     @property
     def verify_state(self) -> str:
-        """Return the worst verification state found in the group."""
+        """Return the worst verification state in the group."""
         if self.verify_failed:
             return "failed"
         if self.verify_ok and not self.verify_none:
@@ -140,11 +127,10 @@ class GroupStats:
 
     @property
     def display_name(self) -> str:
-        """Return the device name for this group.
+        """Return the name of the device.
 
-        PVE writes the guest name into the snapshot comment through its
-        notes-template, which is far more useful than a bare VMID. The type and
-        id stay in the name so the device can still be matched against PVE.
+        PVE writes the guest name into the snapshot comment. The type and the ID stay
+        in the name, so that the user can find the guest in PVE.
         """
         if self.label:
             return f"{self.label} ({self.backup_type.upper()} {self.backup_id})"
@@ -152,7 +138,6 @@ class GroupStats:
 
     @property
     def age_days(self) -> float | None:
-        """Return the age of the newest backup in days."""
         if self.last_backup is None:
             return None
         delta = datetime.now(UTC) - self.last_backup
@@ -161,8 +146,6 @@ class GroupStats:
 
 @dataclass(slots=True)
 class DatastoreData:
-    """Everything known about one datastore at the medium interval."""
-
     store: str
     config: DatastoreConfig | None = None
     gc: GcStatus | None = None
@@ -174,59 +157,49 @@ class DatastoreData:
 
     @property
     def group_count(self) -> int:
-        """Return the number of backup groups."""
         return len(self.groups) or self.counts.get("groups", 0)
 
     @property
     def snapshot_count(self) -> int:
-        """Return the number of snapshots."""
         if self.snapshot_details_available:
             return sum(stat.snapshot_count for stat in self.stats.values())
         return self.counts.get("snapshots", 0)
 
     @property
     def verify_ok(self) -> int:
-        """Return the number of successfully verified snapshots."""
         return sum(stat.verify_ok for stat in self.stats.values())
 
     @property
     def verify_failed(self) -> int:
-        """Return the number of snapshots that failed verification."""
         return sum(stat.verify_failed for stat in self.stats.values())
 
     @property
     def verify_none(self) -> int:
-        """Return the number of snapshots that were never verified."""
         return sum(stat.verify_none for stat in self.stats.values())
 
     @property
     def oldest_snapshot(self) -> datetime | None:
-        """Return the oldest snapshot timestamp across all groups."""
         stamps = [stat.oldest for stat in self.stats.values() if stat.oldest]
         return min(stamps) if stamps else None
 
     @property
     def newest_snapshot(self) -> datetime | None:
-        """Return the newest snapshot timestamp across all groups."""
         stamps = [stat.newest for stat in self.stats.values() if stat.newest]
         return max(stamps) if stamps else None
 
 
 @dataclass(slots=True)
 class FastData:
-    """Payload of the fast coordinator."""
-
     node: NodeStatus | None = None
     usage: dict[str, DatastoreUsage] = field(default_factory=dict)
     active: dict[str, ActiveOperations] = field(default_factory=dict)
     running_tasks: list[TaskInfo] = field(default_factory=list)
 
     def task_running(self, worker_type: str, worker_id: str | None = None) -> bool:
-        """Return True when a task of that kind is currently in progress.
+        """Return True while a task of this type is in progress.
 
-        This is how "is garbage collection running" is answered. The GC status
-        endpoint cannot answer it: its UPID field describes the run that
-        finished last, not one in progress.
+        The GC endpoint cannot give this data. Its UPID is from the last completed
+        run.
         """
         return any(
             task.worker_type == worker_type
@@ -237,14 +210,11 @@ class FastData:
 
 @dataclass(slots=True)
 class MediumData:
-    """Payload of the medium coordinator."""
-
     datastores: dict[str, DatastoreData] = field(default_factory=dict)
     jobs: list[JobStatus] = field(default_factory=list)
     failed_tasks: list[TaskInfo] = field(default_factory=list)
 
     def failed_within(self, days: int) -> int:
-        """Return how many tasks failed within the last ``days`` days."""
         cutoff = datetime.now(UTC) - timedelta(days=days)
         return sum(
             1
@@ -253,7 +223,6 @@ class MediumData:
         )
 
     def all_groups(self) -> list[tuple[str, GroupStats]]:
-        """Return every backup group as (datastore, stats) across all stores."""
         return [
             (store, stats)
             for store, data in self.datastores.items()
@@ -262,7 +231,6 @@ class MediumData:
 
     @property
     def last_failed_task(self) -> TaskInfo | None:
-        """Return the most recent failed task."""
         dated = [task for task in self.failed_tasks if task.start_time]
         if not dated:
             return None
@@ -271,8 +239,6 @@ class MediumData:
 
 @dataclass(slots=True)
 class SlowData:
-    """Payload of the slow coordinator."""
-
     version: VersionInfo | None = None
     services: list[ServiceInfo] = field(default_factory=list)
     subscription: SubscriptionInfo | None = None
@@ -282,7 +248,6 @@ class SlowData:
 
     @property
     def expiring_certificate(self) -> CertificateInfo | None:
-        """Return the certificate that expires first."""
         dated = [cert for cert in self.certificates if cert.not_after]
         if not dated:
             return None
@@ -290,7 +255,6 @@ class SlowData:
 
     @property
     def failed_services(self) -> list[ServiceInfo]:
-        """Return enabled units that are not running."""
         return [
             service
             for service in self.services
@@ -299,18 +263,10 @@ class SlowData:
 
     @property
     def unhealthy_disks(self) -> list[DiskInfo]:
-        """Return disks whose SMART verdict is a failure."""
         return [disk for disk in self.disks if disk.is_healthy is False]
 
 
-# --------------------------------------------------------------------------
-# coordinators
-# --------------------------------------------------------------------------
-
-
 class PbsBaseCoordinator[DataT](DataUpdateCoordinator[DataT]):
-    """Shared error translation and permission handling."""
-
     def __init__(
         self,
         hass: HomeAssistant,
@@ -321,7 +277,6 @@ class PbsBaseCoordinator[DataT](DataUpdateCoordinator[DataT]):
         name: str,
         interval: timedelta,
     ) -> None:
-        """Set up the coordinator with its own polling interval."""
         super().__init__(
             hass,
             LOGGER,
@@ -335,28 +290,25 @@ class PbsBaseCoordinator[DataT](DataUpdateCoordinator[DataT]):
 
     @property
     def stores(self) -> list[str]:
-        """Return the datastores the user selected for monitoring."""
         return list(self.entry.options.get(CONF_DATASTORES) or [])
 
     async def _async_update_data(self) -> DataT:
-        """Fetch data and translate client errors into coordinator errors."""
         try:
             return await self._async_fetch()
         except PbsAuthError as err:
             raise ConfigEntryAuthFailed(
-                "The API token was rejected by Proxmox Backup Server"
+                "Proxmox Backup Server rejected the API token"
             ) from err
         except PbsError as err:
             raise UpdateFailed(str(err)) from err
 
     async def _async_fetch(self) -> DataT:
-        """Fetch the actual payload. Implemented by the subclasses."""
         raise NotImplementedError
 
     async def _guard[T](
         self, capability: str, awaitable: Awaitable[T], default: T
     ) -> T:
-        """Run a call that may be denied, returning ``default`` if it is."""
+        """Return ``default`` if the token has no privilege for this call."""
         try:
             result = await awaitable
         except (PbsPermissionError, PbsNotFoundError) as err:
@@ -367,8 +319,6 @@ class PbsBaseCoordinator[DataT](DataUpdateCoordinator[DataT]):
 
 
 class PbsFastCoordinator(PbsBaseCoordinator[FastData]):
-    """Host load, datastore usage and currently running tasks."""
-
     def __init__(
         self,
         hass: HomeAssistant,
@@ -376,13 +326,11 @@ class PbsFastCoordinator(PbsBaseCoordinator[FastData]):
         client: PbsClient,
         capabilities: Capabilities,
     ) -> None:
-        """Set up the one minute coordinator."""
         super().__init__(
             hass, entry, client, capabilities, name="fast", interval=SCAN_INTERVAL_FAST
         )
 
     async def _async_fetch(self) -> FastData:
-        """Fetch node status, usage, active operations and running tasks."""
         stores = self.stores
         node, usage, tasks, *operations = await asyncio.gather(
             self._guard(CAP_NODE_STATUS, self.client.get_node_status(), None),
@@ -411,8 +359,6 @@ class PbsFastCoordinator(PbsBaseCoordinator[FastData]):
 
 
 class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
-    """Backup groups, snapshots, garbage collection, jobs and failed tasks."""
-
     def __init__(
         self,
         hass: HomeAssistant,
@@ -420,7 +366,6 @@ class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
         client: PbsClient,
         capabilities: Capabilities,
     ) -> None:
-        """Set up the five minute coordinator."""
         super().__init__(
             hass,
             entry,
@@ -434,11 +379,10 @@ class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
 
     @property
     def snapshots_throttled(self) -> bool:
-        """Return True when snapshot details are only refreshed hourly."""
+        """Return True if the coordinator reads snapshots only one time each hour."""
         return self._snapshots_throttled
 
     async def _async_fetch(self) -> MediumData:
-        """Fetch everything that changes on the scale of hours."""
         self._cycle += 1
         fetch_snapshots = (
             not self._snapshots_throttled or self._cycle % SNAPSHOT_THROTTLE_EVERY == 1
@@ -466,8 +410,8 @@ class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
         if total_snapshots > SNAPSHOT_THROTTLE_LIMIT and not self._snapshots_throttled:
             self._snapshots_throttled = True
             LOGGER.info(
-                "%s snapshots found, throttling the snapshot detail poll to "
-                "roughly hourly",
+                "There are %s snapshots. The integration now reads them "
+                "approximately one time each hour",
                 total_snapshots,
             )
 
@@ -483,7 +427,6 @@ class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
         configs: dict[str, DatastoreConfig],
         fetch_snapshots: bool,
     ) -> DatastoreData:
-        """Fetch one datastore including all of its namespaces."""
         namespaces, counts, gc = await asyncio.gather(
             self._guard(CAP_NAMESPACES, self.client.get_namespaces(store), [""]),
             self.client.get_datastore_counts(store),
@@ -519,8 +462,6 @@ class PbsMediumCoordinator(PbsBaseCoordinator[MediumData]):
 
 
 class PbsSlowCoordinator(PbsBaseCoordinator[SlowData]):
-    """Version, services, certificates, updates and disks."""
-
     def __init__(
         self,
         hass: HomeAssistant,
@@ -528,13 +469,11 @@ class PbsSlowCoordinator(PbsBaseCoordinator[SlowData]):
         client: PbsClient,
         capabilities: Capabilities,
     ) -> None:
-        """Set up the six hour coordinator."""
         super().__init__(
             hass, entry, client, capabilities, name="slow", interval=SCAN_INTERVAL_SLOW
         )
 
     async def _async_fetch(self) -> SlowData:
-        """Fetch the rarely changing parts, all of them optional."""
         (
             version,
             services,
@@ -562,8 +501,6 @@ class PbsSlowCoordinator(PbsBaseCoordinator[SlowData]):
 
 @dataclass(slots=True)
 class PbsRuntimeData:
-    """Everything the platforms need, stored on the config entry."""
-
     client: PbsClient
     capabilities: Capabilities
     fast: PbsFastCoordinator
@@ -574,19 +511,16 @@ class PbsRuntimeData:
 
     @property
     def allow_write(self) -> bool:
-        """Return whether write actions were enabled in the options."""
         return bool(self.medium.entry.options.get(CONF_ALLOW_WRITE, False))
 
     @property
     def allow_destructive(self) -> bool:
-        """Return whether prune and forget were enabled in the options."""
         return bool(
             self.allow_write
             and self.medium.entry.options.get(CONF_ALLOW_DESTRUCTIVE, False)
         )
 
     def coordinator(self, source: str) -> PbsBaseCoordinator[Any]:
-        """Return a coordinator by the name used in entity descriptions."""
         return {"fast": self.fast, "medium": self.medium, "slow": self.slow}[source]
 
 
@@ -596,7 +530,6 @@ type PbsConfigEntry = ConfigEntry[PbsRuntimeData]
 def _aggregate(
     groups: dict[str, BackupGroup], snapshots: list[Snapshot]
 ) -> dict[str, GroupStats]:
-    """Fold the snapshot list into one record per backup group."""
     stats: dict[str, GroupStats] = {
         key: GroupStats(
             key=key,
@@ -613,7 +546,7 @@ def _aggregate(
     for snapshot in snapshots:
         key = snapshot.group_key
         if key not in stats:
-            # A group that appeared between the two calls. Track it anyway.
+            # The group is new since the first of the two calls.
             stats[key] = GroupStats(
                 key=key,
                 backup_type=snapshot.backup_type,
@@ -624,8 +557,8 @@ def _aggregate(
         _fold_snapshot(stats[key], snapshot)
 
     for stat in stats.values():
-        # A group seen only in the snapshot list has no last-backup from the
-        # groups endpoint; its newest snapshot is the same thing.
+        # The first call did not contain this group. Its newest snapshot is the last
+        # backup.
         if stat.last_backup is None:
             stat.last_backup = stat.newest
 
@@ -633,7 +566,6 @@ def _aggregate(
 
 
 def _fold_snapshot(stat: GroupStats, snapshot: Snapshot) -> None:
-    """Add one snapshot to its group's running totals."""
     stat.snapshot_count += 1
     if snapshot.size is not None:
         stat.total_size = (stat.total_size or 0) + snapshot.size
@@ -655,7 +587,6 @@ def _fold_snapshot(stat: GroupStats, snapshot: Snapshot) -> None:
         stat.oldest = stamp
     if stat.newest is None or stamp > stat.newest:
         stat.newest = stamp
-        # PVE writes the guest name into the snapshot comment via its
-        # notes-template, which makes a far better label than the VMID.
+        # PVE writes the guest name into the snapshot comment.
         if snapshot.comment:
             stat.label = snapshot.comment

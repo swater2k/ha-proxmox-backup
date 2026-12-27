@@ -1,5 +1,3 @@
-"""Config and options flow for Proxmox Backup Server."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -55,7 +53,7 @@ from .const import (
 
 
 class NoDatastoresError(Exception):
-    """The token authenticated but sees no datastore at all."""
+    """The token is valid, but it cannot read a datastore."""
 
 
 CREDENTIAL_SCHEMA = vol.Schema(
@@ -71,7 +69,6 @@ CREDENTIAL_SCHEMA = vol.Schema(
 
 
 def _connection_schema(defaults: Mapping[str, Any]) -> vol.Schema:
-    """Return the full connection form, prefilled with ``defaults``."""
     return vol.Schema(
         {
             vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): TextSelector(
@@ -97,11 +94,7 @@ def _connection_schema(defaults: Mapping[str, Any]) -> vol.Schema:
 
 
 async def validate_connection(hass, data: Mapping[str, Any]) -> dict[str, Any]:
-    """Talk to PBS and return unique id plus the visible datastores.
-
-    Raises the client exceptions unchanged so the calling step can map them
-    onto form errors.
-    """
+    """Return the unique ID and the datastores that the token can read."""
     session = async_get_clientsession(hass, verify_ssl=data[CONF_VERIFY_SSL])
     client = PbsClient(
         session,
@@ -117,10 +110,9 @@ async def validate_connection(hass, data: Mapping[str, Any]) -> dict[str, Any]:
     if not datastores:
         raise NoDatastoresError
 
-    # Deliberately host:port and not the node fingerprint: the fingerprint is
-    # only readable with Audit on /system, so a token without it would produce
-    # a different unique id and the duplicate check would not catch a second
-    # setup of the same server. An IP change is handled by the reconfigure flow.
+    # The unique ID is host:port. The node fingerprint needs Audit on /system. A token
+    # without this privilege gives a different ID, and the user can then add the same
+    # server two times.
     return {
         "unique_id": f"{data[CONF_HOST]}:{int(data[CONF_PORT])}",
         "datastores": datastores,
@@ -129,24 +121,19 @@ async def validate_connection(hass, data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle the initial setup, re-authentication and reconfiguration."""
-
     VERSION = 1
 
     def __init__(self) -> None:
-        """Prepare the intermediate state between the two steps."""
         self._data: dict[str, Any] = {}
         self._datastores: list[str] = []
 
     @staticmethod
     def async_get_options_flow(config_entry) -> PbsOptionsFlow:
-        """Return the options flow."""
         return PbsOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Collect host and token, then verify them."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -180,7 +167,6 @@ class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_datastores(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let the user pick which datastores to monitor."""
         if len(self._datastores) == 1:
             return self._create(self._datastores)
 
@@ -205,7 +191,6 @@ class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _create(self, datastores: list[str]) -> ConfigFlowResult:
-        """Create the entry with sane default options."""
         return self.async_create_entry(
             title=f"PBS {self._data[CONF_HOST]}",
             data=self._data,
@@ -223,13 +208,11 @@ class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Start re-authentication after the token was rejected."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for a fresh token and verify it against the same host."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
 
@@ -263,7 +246,6 @@ class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change host, port, token or TLS handling of an existing entry."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
 
@@ -297,12 +279,9 @@ class PbsConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class PbsOptionsFlow(OptionsFlow):
-    """Thresholds, datastore selection and the write permission switches."""
-
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show and store the options."""
         entry = self.config_entry
         errors: dict[str, str] = {}
         current = dict(entry.options)
@@ -376,10 +355,10 @@ class PbsOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
     async def _async_available_datastores(self) -> list[str]:
-        """Return the datastores PBS currently offers.
+        """Return the datastores of the server.
 
-        Falls back to whatever is already selected when the entry is not loaded
-        or the server cannot be reached, so the form still opens.
+        If the server is not available, return the current selection. Then the form
+        opens in all cases.
         """
         selected = list(self.config_entry.options.get(CONF_DATASTORES) or [])
         runtime = getattr(self.config_entry, "runtime_data", None)
